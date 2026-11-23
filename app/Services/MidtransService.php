@@ -67,7 +67,7 @@ class MidtransService
 
         $user = $order->user;
 
-        return [
+        $payload = [
             'transaction_details' => [
                 'order_id' => $midtransOrderId,
                 'gross_amount' => $grossAmount,
@@ -79,6 +79,17 @@ class MidtransService
                 'phone' => (string) ($user?->no_hp ?? ''),
             ],
         ];
+
+        $expiryMinutes = (int) config('kantin.payment_expiry_minutes', 30);
+
+        if ($expiryMinutes > 0) {
+            $payload['expiry'] = [
+                'unit' => 'minutes',
+                'duration' => $expiryMinutes,
+            ];
+        }
+
+        return $payload;
     }
 
     public function generateMidtransOrderId(Order $order): string

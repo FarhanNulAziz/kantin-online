@@ -19,6 +19,14 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 ])]
 class Order extends Model
 {
+    public const PAYMENT_STATUS_LABELS = [
+        'pending' => 'Menunggu Pembayaran',
+        'paid' => 'Lunas',
+        'failed' => 'Gagal',
+        'expired' => 'Kedaluwarsa',
+        'cod_pending' => 'Bayar di Kasir',
+    ];
+
     protected function casts(): array
     {
         return [
@@ -26,6 +34,12 @@ class Order extends Model
             'biaya_admin' => 'integer',
             'total_harga' => 'integer',
         ];
+    }
+
+    public function paymentStatusLabel(): string
+    {
+        return self::PAYMENT_STATUS_LABELS[$this->payment_status]
+            ?? ucfirst((string) $this->payment_status);
     }
 
     public function user(): BelongsTo

@@ -11,6 +11,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
     'midtrans_order_id',
     'payment_type',
     'transaction_status',
+    'transaction_id',
+    'fraud_status',
     'snap_token',
     'jumlah',
 ])]

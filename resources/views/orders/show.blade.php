@@ -4,13 +4,7 @@
         $labelTipe = $order->order_type === 'dine_in' ? 'Makan di Tempat' : 'Bungkus / Diambil';
         $labelMetode = $order->payment_method === 'cod' ? 'COD — Bayar di Kasir' : 'Online';
 
-        $labelPembayaran = [
-            'pending' => 'Menunggu Pembayaran',
-            'paid' => 'Lunas',
-            'failed' => 'Gagal',
-            'expired' => 'Kedaluwarsa',
-            'cod_pending' => 'Bayar di Kasir',
-        ][$order->payment_status] ?? ucfirst($order->payment_status);
+        $labelPembayaran = $order->paymentStatusLabel();
 
         $labelStatus = [
             'baru' => 'Baru',
@@ -49,11 +43,6 @@
             Kembali ke menu
         </a>
     </section>
-
-    @if (session('success'))
-        <div class="mb-4 p-3 rounded-xl bg-emerald-100 text-emerald-900 text-sm font-medium">{{ session('success') }}
-        </div>
-    @endif
 
     <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_380px] gap-6 items-start">
         <section class="bg-white rounded-3xl border border-slate-100 shadow-sm overflow-hidden">
@@ -175,6 +164,20 @@
                         Nominal di kasir: Rp{{ number_format($order->total_harga, 0, ',', '.') }}
                     </p>
                 </div>
+            @elseif ($order->payment_status === 'paid')
+                <div class="mt-5 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3">
+                    <p class="text-sm font-bold text-emerald-900">Pembayaran berhasil</p>
+                    <p class="text-[11px] text-emerald-800 mt-1 leading-relaxed">
+                        Pembayaran sudah diterima. Pesanan Anda akan diproses oleh admin.
+                    </p>
+                </div>
+            @elseif (in_array($order->payment_status, ['failed', 'expired'], true))
+                <div class="mt-5 rounded-2xl border border-red-200 bg-red-50 px-4 py-3">
+                    <p class="text-sm font-bold text-red-900">Pembayaran gagal/kedaluwarsa, pesanan dibatalkan</p>
+                    <p class="text-[11px] text-red-800 mt-1 leading-relaxed">
+                        Silakan buat pesanan baru jika masih ingin memesan.
+                    </p>
+                </div>
             @endif
         </aside>
     </div>
@@ -187,6 +190,62 @@
                 const payButton = document.getElementById('pay-button');
                 const payMessage = document.getElementById('pay-message');
                 if (!payButton) return;
+
+                const statusUrl = '{{ route('orders.status', $order) }}';
+                const pollIntervalMs = 4000;
+                const maxAttempts = 30; // sekitar 2 menit
+                let polling = null;
+
+                function showFinalStatus(paymentStatus) {
+                    if (paymentStatus === 'paid') {
+                        payMessage.textContent = 'Pembayaran berhasil';
+                    } else if (paymentStatus === 'failed' || paymentStatus === 'expired') {
+                        payMessage.textContent = 'Pembayaran gagal/kedaluwarsa, pesanan dibatalkan';
+                    } else {
+                        payMessage.textContent = 'Status pembayaran diperbarui.';
+                    }
+
+                    setTimeout(function () {
+                        window.location.reload();
+                    }, 2000);
+                }
+
+                function startPolling() {
+                    if (polling) return;
+
+                    let attempts = 0;
+
+                    polling = setInterval(async function () {
+                        attempts++;
+
+                        try {
+                            const response = await fetch(statusUrl, {
+                                headers: {
+                                    'Accept': 'application/json',
+                                },
+                            });
+
+                            if (response.ok) {
+                                const data = await response.json();
+
+                                if (data.payment_status !== 'pending') {
+                                    clearInterval(polling);
+                                    polling = null;
+                                    showFinalStatus(data.payment_status);
+                                    return;
+                                }
+                            }
+                        } catch (e) {
+                            // Abaikan gangguan jaringan sementara; polling berikutnya mencoba lagi.
+                        }
+
+                        if (attempts >= maxAttempts) {
+                            clearInterval(polling);
+                            polling = null;
+                            payMessage.textContent = 'Belum menerima konfirmasi pembayaran. Muat ulang halaman beberapa saat lagi.';
+                        }
+                    }, pollIntervalMs);
+                }
 
                 payButton.addEventListener('click', async function () {
                     payButton.disabled = true;
@@ -212,24 +271,21 @@
 
                         window.snap.pay(data.token, {
                             onSuccess: function () {
-                                // TODO W8: status final diperbarui oleh webhook.
-                                payMessage.textContent = 'Menunggu konfirmasi pembayaran...';
-                                window.location.reload();
+                                // Status final tetap hanya dari webhook; di sini hanya memantau.
+                                payMessage.textContent = 'Pembayaran berhasil. Memeriksa status...';
+                                startPolling();
                             },
                             onPending: function () {
-                                // TODO W8: status final diperbarui oleh webhook.
-                                payMessage.textContent = 'Pembayaran tertunda. Memuat ulang...';
-                                window.location.reload();
+                                payMessage.textContent = 'Menunggu konfirmasi pembayaran...';
+                                startPolling();
                             },
                             onError: function () {
-                                // TODO W8: status final diperbarui oleh webhook.
-                                payMessage.textContent = 'Terjadi kesalahan pembayaran. Memuat ulang...';
-                                window.location.reload();
+                                payMessage.textContent = 'Terjadi kesalahan pembayaran. Memeriksa status...';
+                                startPolling();
                             },
                             onClose: function () {
-                                // TODO W8: status final diperbarui oleh webhook.
-                                payMessage.textContent = 'Jendela pembayaran ditutup. Memuat ulang...';
-                                window.location.reload();
+                                payMessage.textContent = 'Jendela pembayaran ditutup. Memeriksa status...';
+                                startPolling();
                             }
                         });
                     } catch (e) {

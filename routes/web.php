@@ -6,12 +6,19 @@ use App\Http\Controllers\Admin\MenuController;
 use App\Http\Controllers\CartController;
 use App\Http\Controllers\CatalogController;
 use App\Http\Controllers\CheckoutController;
+use App\Http\Controllers\MidtransNotificationController;
 use App\Http\Controllers\OrderController;
 use App\Http\Controllers\PaymentController;
 use App\Http\Controllers\ProfileController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', [CatalogController::class, 'index'])->name('catalog');
+
+// Notifikasi server-to-server Midtrans: tanpa login dan tanpa CSRF,
+// dilindungi verifikasi signature di controller serta throttle.
+Route::post('/midtrans/notification', MidtransNotificationController::class)
+    ->middleware('throttle:60,1')
+    ->name('midtrans.notification');
 
 Route::prefix('cart')->name('cart.')->group(function () {
     Route::get('/', [CartController::class, 'index'])->name('index');
@@ -37,6 +44,7 @@ Route::middleware('auth')->group(function () {
     Route::get('/checkout', [CheckoutController::class, 'show'])->name('checkout.show');
     Route::post('/checkout', [CheckoutController::class, 'store'])->name('checkout.store');
     Route::post('/orders/{order}/pay', [PaymentController::class, 'pay'])->name('orders.pay');
+    Route::get('/orders/{order}/status', [OrderController::class, 'status'])->name('orders.status');
     Route::get('/orders/{order}', [OrderController::class, 'show'])->name('orders.show');
 });
 
