@@ -8,6 +8,7 @@ use App\Models\Payment;
 use App\Models\User;
 use App\Services\MidtransService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\URL;
 use Tests\TestCase;
 
 class MidtransPaymentTest extends TestCase
@@ -130,6 +131,62 @@ class MidtransPaymentTest extends TestCase
         $this->assertSame(2000, $payload['item_details'][1]['price']);
         $this->assertLessThanOrEqual(50, mb_strlen($payload['item_details'][0]['name']));
         $this->assertLessThanOrEqual(50, strlen($payload['transaction_details']['order_id']));
+    }
+
+    public function test_payload_finish_callback_points_to_order_show_and_amounts_stay_consistent(): void
+    {
+        $user = User::factory()->create();
+        $order = $this->makeOnlinePendingOrder($user, [
+            'subtotal' => 10000,
+            'biaya_admin' => 1000,
+            'total_harga' => 11000,
+        ]);
+
+        $payload = (new MidtransService)->buildPayload($order);
+
+        $finishUrl = $payload['callbacks']['finish'];
+
+        $this->assertSame(route('orders.show', $order), $finishUrl);
+        $this->assertStringStartsWith('http', $finishUrl);
+        $this->assertStringEndsWith('/orders/'.$order->id, $finishUrl);
+        $this->assertStringNotContainsString('example.com', $finishUrl);
+
+        $sum = 0;
+        foreach ($payload['item_details'] as $detail) {
+            $sum += $detail['price'] * $detail['quantity'];
+        }
+
+        $this->assertSame($payload['transaction_details']['gross_amount'], $sum);
+        $this->assertSame($order->total_harga, $sum);
+    }
+
+    public function test_finish_callback_uses_application_url_host(): void
+    {
+        $user = User::factory()->create();
+        $order = $this->makeOnlinePendingOrder($user, [
+            'subtotal' => 10000,
+            'biaya_admin' => 1000,
+            'total_harga' => 11000,
+        ]);
+
+        $path = route('orders.show', $order, false);
+        $originalRoot = url('/');
+        $originalScheme = parse_url($originalRoot, PHP_URL_SCHEME) ?: 'http';
+
+        URL::forceRootUrl('https://kantin.example.test');
+        URL::forceScheme('https');
+
+        try {
+            $payload = (new MidtransService)->buildPayload($order);
+        } finally {
+            URL::forceRootUrl($originalRoot);
+            URL::forceScheme($originalScheme);
+        }
+
+        $this->assertSame(
+            'https://kantin.example.test'.$path,
+            $payload['callbacks']['finish']
+        );
     }
 
     public function test_existing_pending_payment_token_is_reused(): void
