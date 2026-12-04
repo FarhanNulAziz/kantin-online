@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -40,6 +41,31 @@ class Order extends Model
     {
         return self::PAYMENT_STATUS_LABELS[$this->payment_status]
             ?? ucfirst((string) $this->payment_status);
+    }
+
+    /**
+     * Batas waktu pembayaran online. Null berarti batas waktu tidak aktif.
+     */
+    public function paymentDeadline(): ?CarbonInterface
+    {
+        $minutes = (int) config('kantin.payment_expiry_minutes', 30);
+
+        if ($minutes <= 0 || $this->created_at === null) {
+            return null;
+        }
+
+        return $this->created_at->copy()->addMinutes($minutes);
+    }
+
+    /**
+     * Apakah jendela pembayaran sudah lewat (dengan toleransi opsional).
+     */
+    public function paymentWindowClosed(int $graceMinutes = 0): bool
+    {
+        $deadline = $this->paymentDeadline();
+
+        return $deadline !== null
+            && $deadline->copy()->addMinutes($graceMinutes)->isPast();
     }
 
     public function user(): BelongsTo

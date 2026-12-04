@@ -44,6 +44,9 @@ Route::middleware('auth')->group(function () {
     Route::get('/checkout', [CheckoutController::class, 'show'])->name('checkout.show');
     Route::post('/checkout', [CheckoutController::class, 'store'])->name('checkout.store');
     Route::post('/orders/{order}/pay', [PaymentController::class, 'pay'])->name('orders.pay');
+    Route::post('/orders/{order}/change-method', [PaymentController::class, 'changeMethod'])
+        ->middleware('throttle:10,1')
+        ->name('orders.change-method');
     Route::get('/orders/{order}/status', [OrderController::class, 'status'])->name('orders.status');
     Route::get('/orders/{order}', [OrderController::class, 'show'])->name('orders.show');
 });

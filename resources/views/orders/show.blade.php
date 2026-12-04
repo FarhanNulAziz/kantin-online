@@ -27,6 +27,16 @@
             'siap_diambil', 'diproses' => 'bg-amber-100 text-amber-900 border-amber-200',
             default => 'bg-slate-100 text-slate-700 border-slate-200',
         };
+
+        $latestPayment = $latestPayment ?? null;
+        $canChangeMethod = $latestPayment !== null
+            && ($latestPayment->payment_type !== null
+                || in_array($latestPayment->transaction_status, ['pending', 'capture'], true));
+
+        $paymentDeadline = $order->paymentDeadline();
+        $paymentWindowClosed = $order->payment_method === 'online'
+            && $order->payment_status === 'pending'
+            && $order->paymentWindowClosed();
     @endphp
 
     <section class="mb-7 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
@@ -144,11 +154,23 @@
 
             @if ($order->payment_method === 'online' && $order->payment_status === 'pending')
                 <div class="mt-5 space-y-3">
-                    <button id="pay-button" type="button"
-                        class="w-full inline-flex items-center justify-center gap-2 py-3.5 rounded-2xl bg-forest-900 hover:bg-forest-800 active:bg-forest-700 text-white font-extrabold text-sm transition-colors shadow-md shadow-emerald-900/10">
-                        Bayar Sekarang
+                    @unless ($paymentWindowClosed)
+                        <button id="pay-button" type="button"
+                            class="w-full inline-flex items-center justify-center gap-2 py-3.5 rounded-2xl bg-forest-900 hover:bg-forest-800 active:bg-forest-700 text-white font-extrabold text-sm transition-colors shadow-md shadow-emerald-900/10 disabled:opacity-60 disabled:cursor-not-allowed">
+                            Bayar Sekarang
+                        </button>
+                        @if ($canChangeMethod)
+                            <button id="change-method-button" type="button"
+                                class="w-full inline-flex items-center justify-center gap-2 py-3 rounded-2xl border border-forest-900/20 bg-white hover:bg-slate-50 active:bg-slate-100 text-forest-900 font-bold text-sm transition-colors disabled:opacity-60 disabled:cursor-not-allowed">
+                                Ganti Metode Pembayaran
+                            </button>
+                        @endif
+                    @endunless
+                    <p id="pay-message" class="text-xs text-slate-600">{{ $paymentWindowClosed ? 'Waktu pembayaran habis. Memeriksa status terakhir...' : '' }}</p>
+                    <button id="check-status-button" type="button" style="display: none;"
+                        class="w-full inline-flex items-center justify-center gap-2 py-3 rounded-2xl border border-forest-900/20 bg-white hover:bg-slate-50 active:bg-slate-100 text-forest-900 font-bold text-sm transition-colors disabled:opacity-60 disabled:cursor-not-allowed">
+                        Periksa Status Pembayaran
                     </button>
-                    <p id="pay-message" class="text-xs text-slate-600"></p>
                     <p class="text-[11px] text-slate-500 leading-relaxed">
                         Status pembayaran akan diperbarui otomatis setelah pembayaran dikonfirmasi.
                     </p>
@@ -173,7 +195,7 @@
                 </div>
             @elseif (in_array($order->payment_status, ['failed', 'expired'], true))
                 <div class="mt-5 rounded-2xl border border-red-200 bg-red-50 px-4 py-3">
-                    <p class="text-sm font-bold text-red-900">Pembayaran gagal/kedaluwarsa, pesanan dibatalkan</p>
+                    <p class="text-sm font-bold text-red-900">Pembayaran kedaluwarsa, pesanan dibatalkan</p>
                     <p class="text-[11px] text-red-800 mt-1 leading-relaxed">
                         Silakan buat pesanan baru jika masih ingin memesan.
                     </p>
@@ -188,20 +210,61 @@
         <script>
             (function () {
                 const payButton = document.getElementById('pay-button');
+                const changeButton = document.getElementById('change-method-button');
+                const checkButton = document.getElementById('check-status-button');
                 const payMessage = document.getElementById('pay-message');
-                if (!payButton) return;
 
+                const payUrl = '{{ route('orders.pay', $order) }}';
+                const changeMethodUrl = '{{ route('orders.change-method', $order) }}';
                 const statusUrl = '{{ route('orders.status', $order) }}';
-                const pollIntervalMs = 4000;
-                const maxAttempts = 30; // sekitar 2 menit
+                const csrfToken = '{{ csrf_token() }}';
+                const pollIntervalMs = 5000;
+                const maxAttempts = 24; // sekitar 2 menit
+                const paymentDeadlineMs = @json($paymentDeadline?->getTimestampMs());
+                const windowClosedOnLoad = @json($paymentWindowClosed);
                 let polling = null;
+                let reloadScheduled = false;
+
+                function paymentWindowIsClosed() {
+                    if (windowClosedOnLoad) return true;
+
+                    return paymentDeadlineMs !== null && Date.now() >= paymentDeadlineMs;
+                }
+
+                function setBusy(busy) {
+                    if (payButton) payButton.disabled = busy;
+                    if (changeButton) changeButton.disabled = busy;
+                }
+
+                function setCheckButtonVisible(visible) {
+                    if (!checkButton) return;
+                    checkButton.style.display = visible ? 'inline-flex' : 'none';
+                }
+
+                function showUnconfirmed() {
+                    if (payMessage) {
+                        payMessage.textContent = 'Belum terkonfirmasi. Klik tombol di bawah untuk memeriksa lagi';
+                    }
+                    setCheckButtonVisible(true);
+                }
 
                 function showFinalStatus(paymentStatus) {
+                    stopPolling();
+                    setCheckButtonVisible(false);
+
+                    // Status final hanya dari server; tombol pembayaran tidak boleh
+                    // dipakai lagi sambil menunggu halaman dimuat ulang.
+                    if (payButton) payButton.style.display = 'none';
+                    if (changeButton) changeButton.style.display = 'none';
+
+                    if (reloadScheduled) return;
+                    reloadScheduled = true;
+
                     if (paymentStatus === 'paid') {
-                        payMessage.textContent = 'Pembayaran berhasil';
+                        if (payMessage) payMessage.textContent = 'Pembayaran berhasil';
                     } else if (paymentStatus === 'failed' || paymentStatus === 'expired') {
-                        payMessage.textContent = 'Pembayaran gagal/kedaluwarsa, pesanan dibatalkan';
-                    } else {
+                        if (payMessage) payMessage.textContent = 'Pembayaran kedaluwarsa, pesanan dibatalkan';
+                    } else if (payMessage) {
                         payMessage.textContent = 'Status pembayaran diperbarui.';
                     }
 
@@ -210,89 +273,181 @@
                     }, 2000);
                 }
 
+                async function fetchStatus() {
+                    try {
+                        const response = await fetch(statusUrl, {
+                            headers: {
+                                'Accept': 'application/json',
+                            },
+                        });
+
+                        if (!response.ok) return null;
+
+                        const data = await response.json();
+
+                        if (data.payment_status && data.payment_status !== 'pending') {
+                            return data.payment_status;
+                        }
+                    } catch (e) {
+                        // Abaikan gangguan jaringan sementara; pemeriksaan berikutnya mencoba lagi.
+                    }
+
+                    return null;
+                }
+
                 function startPolling() {
                     if (polling) return;
 
+                    setCheckButtonVisible(false);
+
                     let attempts = 0;
 
-                    polling = setInterval(async function () {
+                    const tick = async function () {
                         attempts++;
 
-                        try {
-                            const response = await fetch(statusUrl, {
-                                headers: {
-                                    'Accept': 'application/json',
-                                },
-                            });
+                        const finalStatus = await fetchStatus();
 
-                            if (response.ok) {
-                                const data = await response.json();
-
-                                if (data.payment_status !== 'pending') {
-                                    clearInterval(polling);
-                                    polling = null;
-                                    showFinalStatus(data.payment_status);
-                                    return;
-                                }
-                            }
-                        } catch (e) {
-                            // Abaikan gangguan jaringan sementara; polling berikutnya mencoba lagi.
-                        }
-
-                        if (attempts >= maxAttempts) {
-                            clearInterval(polling);
+                        if (finalStatus) {
                             polling = null;
-                            payMessage.textContent = 'Belum menerima konfirmasi pembayaran. Muat ulang halaman beberapa saat lagi.';
-                        }
-                    }, pollIntervalMs);
-                }
-
-                payButton.addEventListener('click', async function () {
-                    payButton.disabled = true;
-                    payMessage.textContent = 'Memproses pembayaran...';
-
-                    try {
-                        const response = await fetch('{{ route('orders.pay', $order) }}', {
-                            method: 'POST',
-                            headers: {
-                                'Content-Type': 'application/json',
-                                'Accept': 'application/json',
-                                'X-CSRF-TOKEN': '{{ csrf_token() }}',
-                            },
-                        });
-
-                        const data = await response.json().catch(() => ({}));
-
-                        if (!response.ok || !data.token) {
-                            payMessage.textContent = data.message || 'Gagal memulai pembayaran. Silakan coba lagi.';
-                            payButton.disabled = false;
+                            showFinalStatus(finalStatus);
                             return;
                         }
 
-                        window.snap.pay(data.token, {
-                            onSuccess: function () {
-                                // Status final tetap hanya dari webhook; di sini hanya memantau.
-                                payMessage.textContent = 'Pembayaran berhasil. Memeriksa status...';
-                                startPolling();
-                            },
-                            onPending: function () {
-                                payMessage.textContent = 'Menunggu konfirmasi pembayaran...';
-                                startPolling();
-                            },
-                            onError: function () {
-                                payMessage.textContent = 'Terjadi kesalahan pembayaran. Memeriksa status...';
-                                startPolling();
-                            },
-                            onClose: function () {
-                                payMessage.textContent = 'Jendela pembayaran ditutup. Memeriksa status...';
-                                startPolling();
-                            }
-                        });
-                    } catch (e) {
-                        payMessage.textContent = 'Gagal memulai pembayaran. Silakan coba lagi.';
-                        payButton.disabled = false;
+                        if (attempts >= maxAttempts) {
+                            polling = null;
+                            showUnconfirmed();
+                            return;
+                        }
+
+                        polling = setTimeout(tick, pollIntervalMs);
+                    };
+
+                    // Periksa segera, lalu ulangi tiap beberapa detik.
+                    polling = setTimeout(tick, 0);
+                }
+
+                function stopPolling() {
+                    if (polling) {
+                        clearTimeout(polling);
+                        polling = null;
                     }
-                });
+                }
+
+                function openSnap(token) {
+                    window.snap.pay(token, {
+                        onSuccess: function () {
+                            // Status final tetap hanya dari server (webhook/Get Status);
+                            // di sini hanya memantau.
+                            payMessage.textContent = 'Menunggu konfirmasi pembayaran...';
+                            startPolling();
+                        },
+                        onPending: function () {
+                            payMessage.textContent = 'Menunggu konfirmasi pembayaran...';
+                            startPolling();
+                        },
+                        onError: function () {
+                            payMessage.textContent = 'Terjadi kesalahan pembayaran. Memeriksa status...';
+                            startPolling();
+                        },
+                        onClose: function () {
+                            if (payMessage) {
+                                payMessage.textContent = paymentWindowIsClosed()
+                                    ? 'Waktu pembayaran habis. Memeriksa status terakhir...'
+                                    : 'Memeriksa status pembayaran...';
+                            }
+
+                            startPolling();
+                        }
+                    });
+                }
+
+                async function requestToken(url) {
+                    const response = await fetch(url, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Accept': 'application/json',
+                            'X-CSRF-TOKEN': csrfToken,
+                        },
+                    });
+
+                    const data = await response.json().catch(() => ({}));
+
+                    if (!response.ok || !data.token) {
+                        if (response.status === 409) {
+                            throw new Error(data.message || 'Pembayaran sudah diterima/sedang diproses');
+                        }
+
+                        if (response.status === 422) {
+                            throw new Error(data.message || 'Permintaan tidak dapat diproses.');
+                        }
+
+                        throw new Error(data.message || 'Gagal memulai pembayaran. Silakan coba lagi.');
+                    }
+
+                    return data.token;
+                }
+
+                async function startPayment(url, busyText) {
+                    stopPolling();
+                    setBusy(true);
+                    payMessage.textContent = busyText;
+
+                    try {
+                        const token = await requestToken(url);
+                        openSnap(token);
+                    } catch (e) {
+                        payMessage.textContent = e.message || 'Gagal memulai pembayaran. Silakan coba lagi.';
+                    } finally {
+                        setBusy(false);
+                    }
+                }
+
+                if (payButton) {
+                    payButton.addEventListener('click', function () {
+                        startPayment(payUrl, 'Memproses pembayaran...');
+                    });
+                }
+
+                if (changeButton) {
+                    changeButton.addEventListener('click', function () {
+                        startPayment(changeMethodUrl, 'Menyiapkan metode pembayaran baru...');
+                    });
+                }
+
+                if (checkButton) {
+                    checkButton.addEventListener('click', async function () {
+                        stopPolling();
+                        checkButton.disabled = true;
+
+                        if (payMessage) {
+                            payMessage.textContent = 'Memeriksa status pembayaran...';
+                        }
+
+                        const finalStatus = await fetchStatus();
+
+                        if (finalStatus) {
+                            showFinalStatus(finalStatus);
+                            return;
+                        }
+
+                        showUnconfirmed();
+                        checkButton.disabled = false;
+                    });
+                }
+
+                @if ($latestPayment !== null || $paymentWindowClosed)
+                    // Saat pembeli kembali dari redirect e-wallet, jangan anggap
+                    // sudah lunas: tampilkan status menunggu dan pantau status
+                    // dari server sampai berubah. Bila jendela pembayaran sudah
+                    // lewat, orders.status yang menyelesaikan pembatalan.
+                    if (payMessage) {
+                        payMessage.textContent = paymentWindowIsClosed()
+                            ? 'Waktu pembayaran habis. Memeriksa status terakhir...'
+                            : 'Menunggu konfirmasi pembayaran...';
+                    }
+                    startPolling();
+                @endif
             })();
         </script>
     @endif

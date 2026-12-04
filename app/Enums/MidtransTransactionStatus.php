@@ -5,8 +5,9 @@ namespace App\Enums;
 /**
  * Pemetaan tunggal status transaksi Midtrans ke status pembayaran internal.
  *
- * Notifikasi server-to-server adalah satu-satunya sumber kebenaran, sehingga
- * seluruh aturan pemetaan sengaja dipusatkan di sini.
+ * Sumber data tepercaya hanya notifikasi server-to-server dengan signature
+ * valid dan Get Status API yang dipanggil server-ke-server, sehingga seluruh
+ * aturan pemetaan sengaja dipusatkan di sini.
  */
 final class MidtransTransactionStatus
 {

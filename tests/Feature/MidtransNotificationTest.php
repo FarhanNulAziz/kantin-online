@@ -7,6 +7,7 @@ use App\Models\Order;
 use App\Models\Payment;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Log;
 use Tests\TestCase;
 
 class MidtransNotificationTest extends TestCase
@@ -228,6 +229,119 @@ class MidtransNotificationTest extends TestCase
 
         $response->assertOk();
         $response->assertDontSee(self::SERVER_KEY, false);
+    }
+
+    public function test_expire_for_superseded_payment_keeps_order_pending_and_stock_untouched(): void
+    {
+        [, $menu, $order, $oldPayment] = $this->makeOrderAndPayment();
+
+        $oldPayment->forceFill(['digantikan_pada' => now()])->save();
+        $newPayment = $this->makePayment($order);
+
+        $response = $this->postJson(
+            route('midtrans.notification'),
+            $this->payload($oldPayment->midtrans_order_id, ['transaction_status' => 'expire'])
+        );
+
+        $response->assertOk();
+
+        $this->assertSame('pending', $order->fresh()->payment_status);
+        $this->assertSame('baru', $order->fresh()->order_status);
+        $this->assertSame(8, $menu->fresh()->stok);
+        $this->assertSame('expire', $oldPayment->fresh()->transaction_status);
+        $this->assertSame('pending', $newPayment->fresh()->transaction_status);
+    }
+
+    public function test_expire_for_latest_payment_cancels_order_and_restores_stock_once(): void
+    {
+        [, $menu, $order, $oldPayment] = $this->makeOrderAndPayment();
+
+        $oldPayment->forceFill(['digantikan_pada' => now()])->save();
+        $newPayment = $this->makePayment($order);
+
+        $payload = $this->payload($newPayment->midtrans_order_id, ['transaction_status' => 'expire']);
+
+        $this->postJson(route('midtrans.notification'), $payload)->assertOk();
+
+        $this->assertSame('expired', $order->fresh()->payment_status);
+        $this->assertSame('dibatalkan', $order->fresh()->order_status);
+        $this->assertSame(10, $menu->fresh()->stok);
+
+        // Notifikasi expire untuk payment lama yang sudah digantikan tidak
+        // boleh membatalkan pesanan atau menambah stok lagi.
+        $this->postJson(
+            route('midtrans.notification'),
+            $this->payload($oldPayment->midtrans_order_id, ['transaction_status' => 'expire'])
+        )->assertOk();
+
+        $this->assertSame('expired', $order->fresh()->payment_status);
+        $this->assertSame('dibatalkan', $order->fresh()->order_status);
+        $this->assertSame(10, $menu->fresh()->stok);
+        $this->assertSame('expire', $oldPayment->fresh()->transaction_status);
+        $this->assertSame('expire', $newPayment->fresh()->transaction_status);
+    }
+
+    public function test_settlement_for_superseded_payment_marks_order_paid_without_stock_change(): void
+    {
+        [, $menu, $order, $oldPayment] = $this->makeOrderAndPayment();
+
+        $oldPayment->forceFill(['digantikan_pada' => now()])->save();
+        $this->makePayment($order);
+
+        $this->postJson(
+            route('midtrans.notification'),
+            $this->payload($oldPayment->midtrans_order_id)
+        )->assertOk();
+
+        $this->assertSame('paid', $order->fresh()->payment_status);
+        $this->assertSame('baru', $order->fresh()->order_status);
+        $this->assertSame(8, $menu->fresh()->stok);
+        $this->assertSame('settlement', $oldPayment->fresh()->transaction_status);
+    }
+
+    public function test_second_settlement_from_another_payment_keeps_order_paid_and_warns(): void
+    {
+        [, $menu, $order, $firstPayment] = $this->makeOrderAndPayment();
+
+        $this->postJson(
+            route('midtrans.notification'),
+            $this->payload($firstPayment->midtrans_order_id)
+        )->assertOk();
+
+        $this->assertSame('paid', $order->fresh()->payment_status);
+        $this->assertSame(8, $menu->fresh()->stok);
+
+        $secondPayment = $this->makePayment($order);
+
+        Log::spy();
+
+        $this->postJson(
+            route('midtrans.notification'),
+            $this->payload($secondPayment->midtrans_order_id)
+        )->assertOk();
+
+        $this->assertSame('paid', $order->fresh()->payment_status);
+        $this->assertSame('baru', $order->fresh()->order_status);
+        $this->assertSame(8, $menu->fresh()->stok);
+        $this->assertSame('settlement', $secondPayment->fresh()->transaction_status);
+
+        Log::shouldHaveReceived('warning')
+            ->withArgs(fn (string $message): bool => str_contains($message, 'pembayaran ganda'))
+            ->once();
+    }
+
+    /**
+     * @param  array<string, mixed>  $overrides
+     */
+    private function makePayment(Order $order, array $overrides = []): Payment
+    {
+        return Payment::create(array_merge([
+            'order_id' => $order->id,
+            'midtrans_order_id' => 'KANTIN-'.$order->id.'-'.uniqid(),
+            'transaction_status' => 'pending',
+            'snap_token' => 'snap-token-'.uniqid(),
+            'jumlah' => $order->total_harga,
+        ], $overrides));
     }
 
     /**

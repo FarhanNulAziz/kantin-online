@@ -2,14 +2,14 @@
 
 namespace App\Http\Controllers;
 
-use App\Services\MidtransNotificationService;
+use App\Services\PaymentStatusUpdater;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 
 class MidtransNotificationController extends Controller
 {
-    public function __invoke(Request $request, MidtransNotificationService $service): JsonResponse
+    public function __invoke(Request $request, PaymentStatusUpdater $service): JsonResponse
     {
         $payload = $request->json()->all();
 
@@ -43,7 +43,7 @@ class MidtransNotificationController extends Controller
             return response()->json(['message' => 'Signature tidak valid.'], 403);
         }
 
-        $result = $service->handle($payload);
+        $result = $service->apply($payload);
 
         return response()->json(['message' => $result['message']], $result['status']);
     }

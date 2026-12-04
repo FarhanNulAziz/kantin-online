@@ -15,6 +15,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
     'fraud_status',
     'snap_token',
     'jumlah',
+    'digantikan_pada',
 ])]
 class Payment extends Model
 {
@@ -22,8 +23,10 @@ class Payment extends Model
     {
         return [
             'jumlah' => 'integer',
+            'digantikan_pada' => 'datetime',
         ];
     }
+
     public function order(): BelongsTo
     {
         return $this->belongsTo(Order::class);
