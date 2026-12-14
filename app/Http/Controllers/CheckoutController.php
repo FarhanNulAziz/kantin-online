@@ -6,6 +6,7 @@ use App\Http\Requests\StoreCheckoutRequest;
 use App\Models\CanteenStatus;
 use App\Models\Menu;
 use App\Models\Order;
+use App\Models\User;
 use App\Services\Cart;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Collection;
@@ -110,6 +111,21 @@ class CheckoutController extends Controller
                 return ['error' => 'Subtotal menu melebihi batas COD Rp'.number_format($codMax, 0, ',', '.').'. Silakan pilih pembayaran online.'];
             }
 
+            $user = User::whereKey(auth()->id())->lockForUpdate()->firstOrFail();
+            $maxPendingOrders = max(0, (int) config('kantin.max_pending_orders', 3));
+            $pendingOrdersCount = $user->orders()
+                ->where('payment_status', 'pending')
+                ->where('order_status', '!=', 'dibatalkan')
+                ->lockForUpdate()
+                ->count();
+
+            if ($pendingOrdersCount >= $maxPendingOrders) {
+                return [
+                    'error' => 'Kamu masih punya '.$pendingOrdersCount.' pesanan yang menunggu pembayaran. Selesaikan atau batalkan dulu sebelum membuat pesanan baru.',
+                    'status' => 422,
+                ];
+            }
+
             $order = Order::create([
                 'user_id' => auth()->id(),
                 'order_type' => $checkout['orderType'],
@@ -136,7 +152,13 @@ class CheckoutController extends Controller
         });
 
         if (isset($result['error'])) {
-            return redirect()->route('cart.index')->with('error', $result['error']);
+            $redirect = redirect()->route('cart.index')->with('error', $result['error']);
+
+            if (($result['status'] ?? null) === 422) {
+                $redirect->setStatusCode(422);
+            }
+
+            return $redirect;
         }
 
         session()->forget(['cart', 'order_type']);

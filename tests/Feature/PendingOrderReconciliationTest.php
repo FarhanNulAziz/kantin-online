@@ -105,6 +105,10 @@ class PendingOrderReconciliationTest extends TestCase
                 'status_code' => '404',
                 'status_message' => 'Transaction not found.',
             ], 404),
+            'app.sandbox.midtrans.com/snap/v1/transactions/*/status' => Http::response([
+                'status_code' => '404',
+                'status_message' => 'Transaction not found.',
+            ], 404),
             'api.sandbox.midtrans.com/v2/*/expire' => Http::response([
                 'status_code' => '407',
                 'status_message' => 'Success, transaction has expired',
@@ -150,6 +154,10 @@ class PendingOrderReconciliationTest extends TestCase
 
         Http::fake([
             'api.sandbox.midtrans.com/v2/*/status' => Http::response([
+                'status_code' => '404',
+                'status_message' => 'Transaction not found.',
+            ], 404),
+            'app.sandbox.midtrans.com/snap/v1/transactions/*/status' => Http::response([
                 'status_code' => '404',
                 'status_message' => 'Transaction not found.',
             ], 404),

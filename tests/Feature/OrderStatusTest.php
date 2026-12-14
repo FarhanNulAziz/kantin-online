@@ -23,6 +23,8 @@ class OrderStatusTest extends TestCase
                 'payment_status' => 'pending',
                 'order_status' => 'baru',
                 'label_pembayaran' => 'Menunggu Pembayaran',
+                'label_status_pesanan' => 'Baru',
+                'is_final' => false,
             ]);
     }
 

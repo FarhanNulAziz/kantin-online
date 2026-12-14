@@ -73,10 +73,11 @@ class PaymentStatusSynchronizer
             }
         }
 
+        $resolvedFromSnap = false;
+
         $result = $this->midtrans->getTransactionStatus((string) $payment->midtrans_order_id);
 
         if ($result['status'] === MidtransService::STATUS_ERROR) {
-            // not_found = pembeli belum memilih metode / transaksi belum ada.
             // error sudah dicatat oleh MidtransService tanpa Server Key.
             Log::warning('Sinkronisasi status Midtrans gagal; status pesanan tidak diubah.', [
                 'order_id' => $order->id,
@@ -87,11 +88,30 @@ class PaymentStatusSynchronizer
         }
 
         if ($result['status'] === MidtransService::STATUS_NOT_FOUND) {
-            if ($order->paymentWindowClosed()) {
-                return $this->cancelPastDue($order, $payment);
-            }
+            $snapAttempted = filled($payment->snap_token);
+            $snapResult = $snapAttempted
+                ? $this->midtrans->getSnapTransactionStatus((string) $payment->snap_token)
+                : null;
 
-            return self::OUTCOME_PENDING;
+            if ($snapResult !== null && $snapResult['status'] === MidtransService::STATUS_OK) {
+                // Transaksi DANA (dan metode Snap lain) bisa ditemukan lewat
+                // snap_token meski Get Status by order_id mengembalikan 404.
+                $result = $snapResult;
+                $resolvedFromSnap = true;
+            } elseif ($snapAttempted && $this->paymentHasBeenObserved($payment)) {
+                // Metode pernah teramati sebelumnya, jadi transaksi nyata mungkin
+                // ada. Respons Snap yang belum valid tidak boleh membatalkan order.
+                Log::warning('Sinkronisasi status Snap belum dapat dipastikan; pesanan tidak dibatalkan.', [
+                    'order_id' => $order->id,
+                    'payment_id' => $payment->id,
+                ]);
+
+                return self::OUTCOME_ERROR;
+            } elseif ($order->paymentWindowClosed()) {
+                return $this->cancelPastDue($order, $payment);
+            } else {
+                return self::OUTCOME_PENDING;
+            }
         }
 
         $payload = $result['payload'];
@@ -133,6 +153,7 @@ class PaymentStatusSynchronizer
         }
 
         $order->refresh();
+        $payment->refresh();
 
         if ($order->payment_status === 'paid') {
             return self::OUTCOME_PAID;
@@ -145,6 +166,12 @@ class PaymentStatusSynchronizer
         $transactionStatus = strtolower((string) ($payload['transaction_status'] ?? ''));
 
         if ($transactionStatus === MidtransTransactionStatus::PENDING && $order->paymentWindowClosed()) {
+            if ($resolvedFromSnap) {
+                // Snap sudah mengonfirmasi transaksi masih pending: tunggu
+                // status final dari Snap, jangan expire/batalkan lokal.
+                return self::OUTCOME_PENDING;
+            }
+
             return $this->cancelPastDue($order, $payment);
         }
 
@@ -155,6 +182,15 @@ class PaymentStatusSynchronizer
         // Status yang tidak dikenal atau sudah final tetapi tidak mengubah
         // pesanan (mis. pembayaran yang digantikan) bukan error.
         return self::OUTCOME_SKIPPED;
+    }
+
+    /**
+     * Payment dianggap pernah teramati bila metode atau id transaksinya sudah
+     * tersimpan dari respons Midtrans sebelumnya.
+     */
+    private function paymentHasBeenObserved(Payment $payment): bool
+    {
+        return $payment->payment_type !== null || $payment->transaction_id !== null;
     }
 
     /**
@@ -183,10 +219,21 @@ class PaymentStatusSynchronizer
             return self::OUTCOME_SKIPPED;
         }
 
-        // EXPIRE_SUCCESS dan EXPIRE_NOT_FOUND sama-sama boleh dilanjutkan ke
-        // pembatalan lokal. Payload dibuat dari data tepercaya di database dan
-        // tetap melewati seluruh guard PaymentStatusUpdater (nominal,
-        // idempotensi, stok, pembayaran yang digantikan, dan paid).
+        if ($expire['status'] === MidtransService::EXPIRE_NOT_FOUND && $payment->transaction_id !== null) {
+            // Transaksi pernah teramati, jadi 404 tidak boleh dianggap aman
+            // untuk dibatalkan. Coba lagi pada putaran berikutnya.
+            Log::warning('Expire transaksi Midtrans tidak menemukan transaksi padahal transaction_id diketahui; pesanan tidak dibatalkan.', [
+                'order_id' => $order->id,
+                'payment_id' => $payment->id,
+            ]);
+
+            return self::OUTCOME_ERROR;
+        }
+
+        // EXPIRE_SUCCESS dan EXPIRE_NOT_FOUND (tanpa transaction_id) boleh
+        // dilanjutkan ke pembatalan lokal. Payload dibuat dari data tepercaya di
+        // database dan tetap melewati seluruh guard PaymentStatusUpdater
+        // (nominal, idempotensi, stok, pembayaran yang digantikan, dan paid).
         $amount = $payment->jumlah ?? $order->total_harga;
 
         $payload = [

@@ -353,6 +353,105 @@ class CheckoutTest extends TestCase
         $response->assertSessionHas('order_type', 'takeaway');
     }
 
+    public function test_checkout_passes_when_user_has_pending_orders_below_limit(): void
+    {
+        config(['kantin.max_pending_orders' => 3]);
+
+        $user = User::factory()->create();
+        $menu = $this->makeMenu(['stok' => 5]);
+
+        foreach (range(1, 2) as $i) {
+            $this->makeOrder($user, ['payment_status' => 'pending', 'order_status' => 'baru']);
+        }
+
+        $response = $this->actingAs($user)
+            ->withSession(['cart' => [$menu->id => ['qty' => 1, 'note' => null]], 'order_type' => 'takeaway'])
+            ->post(route('checkout.store'), ['payment_method' => 'online']);
+
+        $response->assertRedirect();
+        $this->assertDatabaseCount('orders', 3);
+        $this->assertSame('pending', Order::latest('id')->firstOrFail()->payment_status);
+        $this->assertSame(4, $menu->fresh()->stok);
+    }
+
+    public function test_checkout_is_rejected_when_user_reaches_pending_order_limit(): void
+    {
+        config(['kantin.max_pending_orders' => 3]);
+
+        $user = User::factory()->create();
+        $menu = $this->makeMenu(['stok' => 5]);
+
+        foreach (range(1, 3) as $i) {
+            $this->makeOrder($user, ['payment_status' => 'pending', 'order_status' => 'baru']);
+        }
+
+        $response = $this->actingAs($user)
+            ->withSession(['cart' => [$menu->id => ['qty' => 1, 'note' => null]], 'order_type' => 'takeaway'])
+            ->post(route('checkout.store'), ['payment_method' => 'online']);
+
+        $response->assertStatus(422);
+        $response->assertSessionHas('error', 'Kamu masih punya 3 pesanan yang menunggu pembayaran. Selesaikan atau batalkan dulu sebelum membuat pesanan baru.');
+        $this->assertDatabaseCount('orders', 3);
+        $this->assertSame(5, $menu->fresh()->stok);
+    }
+
+    public function test_cod_orders_do_not_count_toward_pending_order_limit(): void
+    {
+        config(['kantin.max_pending_orders' => 3]);
+
+        $user = User::factory()->create();
+        $menu = $this->makeMenu(['stok' => 5]);
+
+        foreach (range(1, 3) as $i) {
+            $this->makeOrder($user, ['payment_method' => 'cod', 'payment_status' => 'cod_pending', 'order_status' => 'baru']);
+        }
+
+        $response = $this->actingAs($user)
+            ->withSession(['cart' => [$menu->id => ['qty' => 1, 'note' => null]], 'order_type' => 'takeaway'])
+            ->post(route('checkout.store'), ['payment_method' => 'online']);
+
+        $response->assertRedirect();
+        $this->assertDatabaseCount('orders', 4);
+        $this->assertSame(4, $menu->fresh()->stok);
+    }
+
+    public function test_cancelled_and_expired_orders_do_not_count_toward_pending_order_limit(): void
+    {
+        config(['kantin.max_pending_orders' => 3]);
+
+        $user = User::factory()->create();
+        $menu = $this->makeMenu(['stok' => 5]);
+
+        $this->makeOrder($user, ['payment_status' => 'pending', 'order_status' => 'dibatalkan']);
+        $this->makeOrder($user, ['payment_status' => 'expired', 'order_status' => 'baru']);
+        $this->makeOrder($user, ['payment_status' => 'failed', 'order_status' => 'baru']);
+
+        $response = $this->actingAs($user)
+            ->withSession(['cart' => [$menu->id => ['qty' => 1, 'note' => null]], 'order_type' => 'takeaway'])
+            ->post(route('checkout.store'), ['payment_method' => 'online']);
+
+        $response->assertRedirect();
+        $this->assertDatabaseCount('orders', 4);
+        $this->assertSame(4, $menu->fresh()->stok);
+    }
+
+    /**
+     * @param  array<string, mixed>  $overrides
+     */
+    private function makeOrder(User $user, array $overrides = []): Order
+    {
+        return Order::create(array_merge([
+            'user_id' => $user->id,
+            'order_type' => 'takeaway',
+            'payment_method' => 'online',
+            'subtotal' => 10000,
+            'biaya_admin' => 1000,
+            'total_harga' => 11000,
+            'payment_status' => 'pending',
+            'order_status' => 'baru',
+        ], $overrides));
+    }
+
     /**
      * @param  array<string, mixed>  $overrides
      */

@@ -157,8 +157,6 @@
                     </div>
                 </dl>
 
-                <x-turnstile />
-
                 <button type="submit"
                     class="mt-5 w-full bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-bold text-sm py-3 rounded-full transition shadow-sm flex items-center justify-center gap-2">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">

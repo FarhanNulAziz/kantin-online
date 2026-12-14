@@ -61,7 +61,7 @@ class PaymentStatusSyncTest extends TestCase
         $this->fakeStatus([
             'status_code' => '404',
             'status_message' => 'Transaction not found.',
-        ], 404);
+        ], 404, true);
 
         $this->actingAs($user)
             ->getJson(route('orders.status', $order))
@@ -386,6 +386,10 @@ class PaymentStatusSyncTest extends TestCase
                 'status_code' => '404',
                 'status_message' => 'Transaction not found.',
             ], 404),
+            'app.sandbox.midtrans.com/snap/v1/transactions/*/status' => Http::response([
+                'status_code' => '404',
+                'status_message' => 'Transaction not found.',
+            ], 404),
             'api.sandbox.midtrans.com/v2/*/expire' => Http::response([
                 'status_code' => '407',
                 'status_message' => 'Success, transaction has expired',
@@ -463,6 +467,208 @@ class PaymentStatusSyncTest extends TestCase
         $response->assertDontSee(self::SERVER_KEY, false);
     }
 
+    public function test_dana_settlement_from_snap_status_marks_order_paid_when_core_status_not_found(): void
+    {
+        [$user, $menu, $order, $payment] = $this->makeOrderAndPayment();
+
+        Http::fake([
+            'api.sandbox.midtrans.com/v2/*/status' => Http::response([
+                'status_code' => '404',
+                'status_message' => "Transaction doesn't exist.",
+            ], 200),
+            'app.sandbox.midtrans.com/snap/v1/transactions/*/status' => Http::response(
+                $this->snapPayload($payment),
+                200
+            ),
+        ]);
+
+        $this->actingAs($user)
+            ->getJson(route('orders.status', $order))
+            ->assertOk()
+            ->assertJson([
+                'payment_status' => 'paid',
+                'label_pembayaran' => 'Lunas',
+            ]);
+
+        $this->assertSame('paid', $order->fresh()->payment_status);
+        $this->assertSame('settlement', $payment->fresh()->transaction_status);
+        $this->assertSame('dana', $payment->fresh()->payment_type);
+        $this->assertSame('A1-snap-dana', $payment->fresh()->transaction_id);
+        $this->assertSame(8, $menu->fresh()->stok);
+
+        Http::assertSent(fn (ClientRequest $request): bool => $request->url()
+            === 'https://app.sandbox.midtrans.com/snap/v1/transactions/'.$payment->snap_token.'/status');
+    }
+
+    public function test_dana_pending_from_snap_status_stores_metadata_without_marking_paid(): void
+    {
+        [$user, $menu, $order, $payment] = $this->makeOrderAndPayment();
+
+        Http::fake([
+            'api.sandbox.midtrans.com/v2/*/status' => Http::response([
+                'status_code' => '404',
+                'status_message' => "Transaction doesn't exist.",
+            ], 200),
+            'app.sandbox.midtrans.com/snap/v1/transactions/*/status' => Http::response(
+                $this->snapPayload($payment, ['transaction_status' => 'pending']),
+                200
+            ),
+        ]);
+
+        $this->actingAs($user)
+            ->getJson(route('orders.status', $order))
+            ->assertOk()
+            ->assertJson(['payment_status' => 'pending']);
+
+        $this->assertSame('pending', $order->fresh()->payment_status);
+        $this->assertSame('baru', $order->fresh()->order_status);
+        $this->assertSame('pending', $payment->fresh()->transaction_status);
+        $this->assertSame('dana', $payment->fresh()->payment_type);
+        $this->assertSame('A1-snap-dana', $payment->fresh()->transaction_id);
+        $this->assertSame(8, $menu->fresh()->stok);
+    }
+
+    public function test_snap_pending_then_snap_error_past_due_does_not_cancel_order(): void
+    {
+        [$user, $menu, $order, $payment] = $this->makeOrderAndPayment();
+
+        Http::fake([
+            'api.sandbox.midtrans.com/v2/*/status' => Http::response([
+                'status_code' => '404',
+                'status_message' => "Transaction doesn't exist.",
+            ], 200),
+            'app.sandbox.midtrans.com/snap/v1/transactions/*/status' => Http::response(
+                $this->snapPayload($payment, ['transaction_status' => 'pending']),
+                200
+            ),
+        ]);
+
+        $this->actingAs($user)
+            ->getJson(route('orders.status', $order))
+            ->assertOk()
+            ->assertJson(['payment_status' => 'pending']);
+
+        $this->assertSame('dana', $payment->fresh()->payment_type);
+        $this->assertNotNull($payment->fresh()->transaction_id);
+
+        // Lewatkan batas waktu lalu Snap mengembalikan respons belum valid.
+        $order->forceFill(['created_at' => now()->subMinutes(31)])->save();
+        Cache::flush();
+
+        Http::fake([
+            'api.sandbox.midtrans.com/v2/*/status' => Http::response([
+                'status_code' => '404',
+                'status_message' => "Transaction doesn't exist.",
+            ], 200),
+            'app.sandbox.midtrans.com/snap/v1/transactions/*/status' => Http::response([
+                'status_code' => '407',
+                'status_message' => 'token has expired',
+            ], 407),
+        ]);
+
+        $this->actingAs($user)
+            ->getJson(route('orders.status', $order))
+            ->assertOk()
+            ->assertJson([
+                'payment_status' => 'pending',
+                'order_status' => 'baru',
+            ]);
+
+        $this->assertSame('pending', $order->fresh()->payment_status);
+        $this->assertSame('baru', $order->fresh()->order_status);
+        $this->assertSame(8, $menu->fresh()->stok);
+    }
+
+    public function test_snap_final_expire_after_deadline_cancels_and_restores_stock_once(): void
+    {
+        [$user, $menu, $order, $payment] = $this->makeOrderAndPayment();
+
+        $payment->forceFill([
+            'payment_type' => 'dana',
+            'transaction_id' => 'A1-snap-dana',
+        ])->save();
+
+        $order->forceFill(['created_at' => now()->subMinutes(31)])->save();
+
+        Http::fake([
+            'api.sandbox.midtrans.com/v2/*/status' => Http::response([
+                'status_code' => '404',
+                'status_message' => "Transaction doesn't exist.",
+            ], 200),
+            'app.sandbox.midtrans.com/snap/v1/transactions/*/status' => Http::response(
+                $this->snapPayload($payment, ['transaction_status' => 'expire']),
+                200
+            ),
+        ]);
+
+        $this->actingAs($user)
+            ->getJson(route('orders.status', $order))
+            ->assertOk()
+            ->assertJson([
+                'payment_status' => 'expired',
+                'order_status' => 'dibatalkan',
+            ]);
+
+        $this->assertSame('expired', $order->fresh()->payment_status);
+        $this->assertSame('dibatalkan', $order->fresh()->order_status);
+        $this->assertSame(10, $menu->fresh()->stok);
+        $this->assertSame('expire', $payment->fresh()->transaction_status);
+    }
+
+    public function test_never_observed_snap_error_past_due_still_cancels_order(): void
+    {
+        [$user, $menu, $order] = $this->makeOrderAndPayment();
+
+        $order->forceFill(['created_at' => now()->subMinutes(31)])->save();
+
+        Http::fake([
+            'api.sandbox.midtrans.com/v2/*/status' => Http::response([
+                'status_code' => '404',
+                'status_message' => "Transaction doesn't exist.",
+            ], 200),
+            'app.sandbox.midtrans.com/snap/v1/transactions/*/status' => Http::response([
+                'status_code' => '407',
+                'status_message' => 'token has expired',
+            ], 407),
+            'api.sandbox.midtrans.com/v2/*/expire' => Http::response([
+                'status_code' => '407',
+                'status_message' => 'Success, transaction has expired',
+                'transaction_status' => 'expire',
+            ], 200),
+        ]);
+
+        $this->actingAs($user)
+            ->getJson(route('orders.status', $order))
+            ->assertOk()
+            ->assertJson([
+                'payment_status' => 'expired',
+                'order_status' => 'dibatalkan',
+            ]);
+
+        $this->assertSame('expired', $order->fresh()->payment_status);
+        $this->assertSame('dibatalkan', $order->fresh()->order_status);
+        $this->assertSame(10, $menu->fresh()->stok);
+    }
+
+    public function test_core_status_success_does_not_call_snap_status(): void
+    {
+        [$user, $menu, $order, $payment] = $this->makeOrderAndPayment();
+
+        $this->fakeStatus($this->statusPayload($payment));
+
+        $this->actingAs($user)
+            ->getJson(route('orders.status', $order))
+            ->assertOk()
+            ->assertJson(['payment_status' => 'paid']);
+
+        $this->assertSame(8, $menu->fresh()->stok);
+
+        Http::assertNotSent(fn (ClientRequest $request): bool => str_contains(
+            $request->url(),
+            '/snap/v1/transactions/'
+        ));
+    }
+
     /**
      * @param  array<string, mixed>  $overrides
      */
@@ -481,13 +687,39 @@ class PaymentStatusSyncTest extends TestCase
     }
 
     /**
+     * @param  array<string, mixed>  $overrides
+     */
+    private function snapPayload(Payment $payment, array $overrides = []): array
+    {
+        return array_merge([
+            'status_code' => '200',
+            'status_message' => 'Success, transaction is found',
+            'transaction_id' => 'A1-snap-dana',
+            'order_id' => $payment->midtrans_order_id,
+            'gross_amount' => number_format((float) $payment->jumlah, 2, '.', ''),
+            'payment_type' => 'dana',
+            'transaction_status' => 'settlement',
+            'fraud_status' => 'accept',
+        ], $overrides);
+    }
+
+    /**
      * @param  array<string, mixed>  $body
      */
-    private function fakeStatus(array $body, int $httpStatus = 200): void
+    private function fakeStatus(array $body, int $httpStatus = 200, bool $fakeSnapError = false): void
     {
-        Http::fake([
+        $fakes = [
             'api.sandbox.midtrans.com/v2/*/status' => Http::response($body, $httpStatus),
-        ]);
+        ];
+
+        if ($fakeSnapError) {
+            $fakes['app.sandbox.midtrans.com/snap/v1/transactions/*/status'] = Http::response([
+                'status_code' => '404',
+                'status_message' => 'Transaction not found.',
+            ], 404);
+        }
+
+        Http::fake($fakes);
     }
 
     /**
