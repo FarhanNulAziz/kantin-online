@@ -31,8 +31,7 @@
                     </div>
                     <div class="leading-tight">
                         <span class="block text-lg font-extrabold tracking-tight text-forest-900">Kantin Online</span>
-                        <span class="block text-[10px] font-bold uppercase tracking-[0.2em] text-emerald-600">Admin
-                            Panel</span>
+                        <span class="block text-[10px] font-bold uppercase tracking-[0.2em] text-emerald-600">Admin Panel</span>
                     </div>
                 </a>
 
@@ -48,6 +47,8 @@
                     <a href="{{ route('admin.menus.index') }}"
                         class="{{ $navLink }} {{ request()->routeIs('admin.menus.*') ? $navOn : $navOff }}">Kelola
                         Menu</a>
+                    <a href="{{ route('admin.orders.index') }}"
+                        class="{{ $navLink }} {{ request()->routeIs('admin.orders.*') ? $navOn : $navOff }}">Pesanan</a>
                 </nav>
                 <div class="flex items-center gap-2 sm:gap-3">
                     <div class="hidden lg:flex items-center gap-2.5">
@@ -76,6 +77,8 @@
                     class="{{ $navLink }} {{ request()->routeIs('admin.dashboard') ? $navOn : $navOff }}">Dashboard</a>
                 <a href="{{ route('admin.menus.index') }}"
                     class="{{ $navLink }} {{ request()->routeIs('admin.menus.*') ? $navOn : $navOff }}">Kelola Menu</a>
+                <a href="{{ route('admin.orders.index') }}"
+                    class="{{ $navLink }} {{ request()->routeIs('admin.orders.*') ? $navOn : $navOff }}">Pesanan</a>
             </nav>
         </div>
     </header>

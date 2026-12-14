@@ -30,3 +30,6 @@ AGENTS.md
 /.claude
 /boost.json
 /.mcp.json
+
+tests/
+webhook.sh

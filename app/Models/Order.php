@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -28,6 +29,14 @@ class Order extends Model
         'cod_pending' => 'Bayar di Kasir',
     ];
 
+    public const ORDER_STATUS_LABELS = [
+        'baru' => 'Baru',
+        'diproses' => 'Diproses',
+        'siap_diambil' => 'Siap Diambil',
+        'selesai' => 'Selesai',
+        'dibatalkan' => 'Dibatalkan',
+    ];
+
     protected function casts(): array
     {
         return [
@@ -41,6 +50,12 @@ class Order extends Model
     {
         return self::PAYMENT_STATUS_LABELS[$this->payment_status]
             ?? ucfirst((string) $this->payment_status);
+    }
+
+    public function orderStatusLabel(): string
+    {
+        return self::ORDER_STATUS_LABELS[$this->order_status]
+            ?? ucfirst((string) $this->order_status);
     }
 
     /**
@@ -71,6 +86,22 @@ class Order extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    /**
+     * Pesanan yang masih berjalan dan layak masuk antrean admin.
+     *
+     * Pesanan online hanya masuk setelah lunas; COD tetap masuk meskipun
+     * pembayarannya belum dikonfirmasi.
+     */
+    public function scopeActiveQueue(Builder $query): Builder
+    {
+        return $query
+            ->whereIn('order_status', ['baru', 'diproses', 'siap_diambil'])
+            ->where(function (Builder $query) {
+                $query->where('payment_method', 'cod')
+                    ->orWhere('payment_status', 'paid');
+            });
     }
 
     public function items(): HasMany

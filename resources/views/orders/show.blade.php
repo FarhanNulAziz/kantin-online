@@ -6,13 +6,7 @@
 
         $labelPembayaran = $order->paymentStatusLabel();
 
-        $labelStatus = [
-            'baru' => 'Baru',
-            'diproses' => 'Diproses',
-            'siap_diambil' => 'Siap Diambil',
-            'selesai' => 'Selesai',
-            'dibatalkan' => 'Dibatalkan',
-        ][$order->order_status] ?? ucfirst($order->order_status);
+        $labelStatus = $order->orderStatusLabel();
 
         $warnaPembayaran = match ($order->payment_status) {
             'paid' => 'bg-emerald-100 text-emerald-900 border-emerald-200',
@@ -37,6 +31,32 @@
         $paymentWindowClosed = $order->payment_method === 'online'
             && $order->payment_status === 'pending'
             && $order->paymentWindowClosed();
+
+        $noticeVisible = $order->order_status !== 'baru';
+
+        $noticeClasses = match ($order->order_status) {
+            'diproses' => 'border-amber-200 bg-amber-50 text-amber-900',
+            'siap_diambil' => 'border-emerald-200 bg-emerald-50 text-emerald-900',
+            'selesai' => 'border-emerald-200 bg-emerald-50 text-emerald-900',
+            'dibatalkan' => 'border-red-200 bg-red-50 text-red-900',
+            default => '',
+        };
+
+        $noticeTitle = match ($order->order_status) {
+            'diproses' => 'Pesanan sedang diproses',
+            'siap_diambil' => 'Pesanan siap diambil',
+            'selesai' => 'Pesanan selesai',
+            'dibatalkan' => 'Pesanan dibatalkan',
+            default => '',
+        };
+
+        $noticeText = match ($order->order_status) {
+            'diproses' => 'Admin sedang menyiapkan pesanan Anda.',
+            'siap_diambil' => 'Silakan ambil pesanan di kantin. Tunjukkan nomor pesanan '.$nomorPesanan.'.',
+            'selesai' => 'Terima kasih telah memesan.',
+            'dibatalkan' => 'Pesanan ini tidak akan diproses. Hubungi admin bila perlu bantuan.',
+            default => '',
+        };
     @endphp
 
     <section class="mb-7 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
@@ -53,6 +73,12 @@
             Kembali ke menu
         </a>
     </section>
+
+    <div id="order-status-notice" data-status="{{ $order->order_status }}"
+        class="{{ $noticeVisible ? '' : 'hidden' }} mb-5 rounded-2xl border px-4 py-3 {{ $noticeClasses }}">
+        <p id="order-status-notice-title" class="text-sm font-bold">{{ $noticeTitle }}</p>
+        <p id="order-status-notice-text" class="text-[11px] mt-1 leading-relaxed">{{ $noticeText }}</p>
+    </div>
 
     <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_380px] gap-6 items-start">
         <section class="bg-white rounded-3xl border border-slate-100 shadow-sm overflow-hidden">
@@ -137,7 +163,8 @@
                 <div class="flex justify-between items-center gap-3">
                     <dt class="text-slate-500">Status pembayaran</dt>
                     <dd>
-                        <span class="text-[11px] font-bold px-2.5 py-1 rounded-full border {{ $warnaPembayaran }}">
+                        <span id="payment-status-badge" data-status="{{ $order->payment_status }}"
+                            class="text-[11px] font-bold px-2.5 py-1 rounded-full border {{ $warnaPembayaran }}">
                             {{ $labelPembayaran }}
                         </span>
                     </dd>
@@ -145,7 +172,8 @@
                 <div class="flex justify-between items-center gap-3">
                     <dt class="text-slate-500">Status pesanan</dt>
                     <dd>
-                        <span class="text-[11px] font-bold px-2.5 py-1 rounded-full border {{ $warnaStatus }}">
+                        <span id="order-status-badge" data-status="{{ $order->order_status }}"
+                            class="text-[11px] font-bold px-2.5 py-1 rounded-full border {{ $warnaStatus }}">
                             {{ $labelStatus }}
                         </span>
                     </dd>
@@ -195,7 +223,11 @@
                 </div>
             @elseif (in_array($order->payment_status, ['failed', 'expired'], true))
                 <div class="mt-5 rounded-2xl border border-red-200 bg-red-50 px-4 py-3">
-                    <p class="text-sm font-bold text-red-900">Pembayaran kedaluwarsa, pesanan dibatalkan</p>
+                    <p class="text-sm font-bold text-red-900">
+                        {{ $order->payment_status === 'expired'
+                            ? 'Pembayaran kedaluwarsa, pesanan dibatalkan'
+                            : 'Pembayaran gagal, pesanan dibatalkan' }}
+                    </p>
                     <p class="text-[11px] text-red-800 mt-1 leading-relaxed">
                         Silakan buat pesanan baru jika masih ingin memesan.
                     </p>
@@ -262,7 +294,9 @@
 
                     if (paymentStatus === 'paid') {
                         if (payMessage) payMessage.textContent = 'Pembayaran berhasil';
-                    } else if (paymentStatus === 'failed' || paymentStatus === 'expired') {
+                    } else if (paymentStatus === 'failed') {
+                        if (payMessage) payMessage.textContent = 'Pembayaran gagal, pesanan dibatalkan';
+                    } else if (paymentStatus === 'expired') {
                         if (payMessage) payMessage.textContent = 'Pembayaran kedaluwarsa, pesanan dibatalkan';
                     } else if (payMessage) {
                         payMessage.textContent = 'Status pembayaran diperbarui.';
@@ -451,4 +485,174 @@
             })();
         </script>
     @endif
+
+    <script>
+        (function () {
+            const statusUrl = '{{ route('orders.status', $order) }}';
+            const orderNumber = @json($nomorPesanan);
+            const intervalMs = 5000;
+            const finalStatuses = ['selesai', 'dibatalkan'];
+            let currentStatus = @json($order->order_status);
+            let timer = null;
+
+            const orderBadge = document.getElementById('order-status-badge');
+            const paymentBadge = document.getElementById('payment-status-badge');
+            const notice = document.getElementById('order-status-notice');
+            const noticeTitle = document.getElementById('order-status-notice-title');
+            const noticeText = document.getElementById('order-status-notice-text');
+
+            const badgeClassList = [
+                'bg-slate-100', 'text-slate-700', 'border-slate-200',
+                'bg-amber-100', 'text-amber-900', 'border-amber-200',
+                'bg-emerald-100', 'text-emerald-900', 'border-emerald-200',
+                'bg-red-100', 'text-red-800', 'border-red-200',
+            ];
+
+            const orderStatusClasses = {
+                'baru': 'bg-slate-100 text-slate-700 border-slate-200',
+                'diproses': 'bg-amber-100 text-amber-900 border-amber-200',
+                'siap_diambil': 'bg-amber-100 text-amber-900 border-amber-200',
+                'selesai': 'bg-emerald-100 text-emerald-900 border-emerald-200',
+                'dibatalkan': 'bg-red-100 text-red-800 border-red-200',
+            };
+
+            const paymentStatusClasses = {
+                'paid': 'bg-emerald-100 text-emerald-900 border-emerald-200',
+                'failed': 'bg-red-100 text-red-800 border-red-200',
+                'expired': 'bg-red-100 text-red-800 border-red-200',
+                'cod_pending': 'bg-amber-100 text-amber-900 border-amber-200',
+                'pending': 'bg-slate-100 text-slate-700 border-slate-200',
+            };
+
+            const noticeClassList = [
+                'border-amber-200', 'bg-amber-50', 'text-amber-900',
+                'border-emerald-200', 'bg-emerald-50', 'text-emerald-900',
+                'border-red-200', 'bg-red-50', 'text-red-900',
+            ];
+
+            const noticeStyles = {
+                'diproses': 'border-amber-200 bg-amber-50 text-amber-900',
+                'siap_diambil': 'border-emerald-200 bg-emerald-50 text-emerald-900',
+                'selesai': 'border-emerald-200 bg-emerald-50 text-emerald-900',
+                'dibatalkan': 'border-red-200 bg-red-50 text-red-900',
+            };
+
+            const noticeContent = {
+                'diproses': ['Pesanan sedang diproses', 'Admin sedang menyiapkan pesanan Anda.'],
+                'siap_diambil': [
+                    'Pesanan siap diambil',
+                    'Silakan ambil pesanan di kantin. Tunjukkan nomor pesanan ' + orderNumber + '.',
+                ],
+                'selesai': ['Pesanan selesai', 'Terima kasih telah memesan.'],
+                'dibatalkan': [
+                    'Pesanan dibatalkan',
+                    'Pesanan ini tidak akan diproses. Hubungi admin bila perlu bantuan.',
+                ],
+            };
+
+            function applyClasses(element, classList, className) {
+                if (!element || !className) return;
+
+                element.classList.remove(...classList);
+                element.classList.add(...className.split(' '));
+            }
+
+            function applyNotice(status) {
+                if (!notice) return;
+
+                const content = noticeContent[status];
+
+                if (!content) {
+                    notice.classList.add('hidden');
+                    return;
+                }
+
+                applyClasses(notice, noticeClassList, noticeStyles[status]);
+
+                if (noticeTitle) noticeTitle.textContent = content[0];
+                if (noticeText) noticeText.textContent = content[1];
+
+                notice.dataset.status = status;
+                notice.classList.remove('hidden');
+            }
+
+            function render(data) {
+                if (data.order_status && data.order_status !== currentStatus) {
+                    currentStatus = data.order_status;
+
+                    if (orderBadge) {
+                        orderBadge.textContent = data.label_status_pesanan || data.order_status;
+                        orderBadge.dataset.status = data.order_status;
+                        applyClasses(orderBadge, badgeClassList, orderStatusClasses[data.order_status]);
+                    }
+
+                    applyNotice(data.order_status);
+                }
+
+                if (data.payment_status && paymentBadge && paymentBadge.dataset.status !== data.payment_status) {
+                    paymentBadge.dataset.status = data.payment_status;
+                    paymentBadge.textContent = data.label_pembayaran || data.payment_status;
+                    applyClasses(paymentBadge, badgeClassList, paymentStatusClasses[data.payment_status]);
+                }
+
+                if (data.is_final || finalStatuses.includes(currentStatus)) {
+                    stop();
+                }
+            }
+
+            async function tick() {
+                try {
+                    const response = await fetch(statusUrl, {
+                        headers: {
+                            'Accept': 'application/json',
+                        },
+                    });
+
+                    if (response.ok) {
+                        render(await response.json());
+                    }
+                } catch (e) {
+                    // Abaikan gangguan jaringan sementara; percobaan berikutnya menyusul.
+                }
+
+                if (!finalStatuses.includes(currentStatus)) {
+                    schedule(intervalMs);
+                }
+            }
+
+            function schedule(delay) {
+                if (timer) {
+                    clearTimeout(timer);
+                    timer = null;
+                }
+
+                if (document.hidden) return;
+
+                timer = setTimeout(tick, delay);
+            }
+
+            function stop() {
+                if (timer) {
+                    clearTimeout(timer);
+                    timer = null;
+                }
+            }
+
+            document.addEventListener('visibilitychange', function () {
+                if (document.hidden) {
+                    stop();
+
+                    return;
+                }
+
+                if (!finalStatuses.includes(currentStatus)) {
+                    schedule(0);
+                }
+            });
+
+            if (!finalStatuses.includes(currentStatus)) {
+                schedule(0);
+            }
+        })();
+    </script>
 </x-shop-layout>

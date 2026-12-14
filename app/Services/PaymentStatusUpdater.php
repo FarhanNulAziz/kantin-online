@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use App\Enums\MidtransTransactionStatus;
-use App\Models\Menu;
 use App\Models\Order;
 use App\Models\Payment;
 use Illuminate\Support\Facades\DB;
@@ -18,6 +17,8 @@ use Illuminate\Support\Facades\Log;
  */
 class PaymentStatusUpdater
 {
+    public function __construct(private readonly OrderStockRestorer $stockRestorer) {}
+
     /**
      * Terapkan status transaksi Midtrans ke payment/order terkait.
      *
@@ -343,13 +344,7 @@ class PaymentStatusUpdater
      */
     private function restoreStock(Order $order): void
     {
-        $order->loadMissing('items');
-
-        foreach ($order->items as $item) {
-            Menu::query()
-                ->whereKey($item->menu_id)
-                ->increment('stok', (int) $item->qty);
-        }
+        $this->stockRestorer->restore($order);
     }
 
     private function normalizeAmount(mixed $value): ?int

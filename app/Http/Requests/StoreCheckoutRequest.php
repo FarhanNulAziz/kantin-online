@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Rules\Turnstile;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -25,6 +26,17 @@ class StoreCheckoutRequest extends FormRequest
     {
         return [
             'payment_method' => ['required', Rule::in(['cod', 'online'])],
+            'cf-turnstile-response' => Turnstile::validationRules(),
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function messages(): array
+    {
+        return [
+            'cf-turnstile-response.required' => Turnstile::REQUIRED_MESSAGE,
         ];
     }
 }
