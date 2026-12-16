@@ -42,6 +42,10 @@ class ProfileController extends Controller
      */
     public function destroy(Request $request): RedirectResponse
     {
+        // Fitur hapus akun dinonaktifkan: orders.user_id memakai cascadeOnDelete,
+        // sehingga penghapusan akun juga menghapus riwayat pesanan dan pembayaran.
+        abort(403);
+
         $request->validateWithBag('userDeletion', [
             'password' => ['required', 'current_password'],
         ]);

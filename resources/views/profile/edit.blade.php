@@ -1,29 +1,18 @@
-<x-app-layout>
-    <x-slot name="header">
-        <h2 class="font-semibold text-xl text-gray-800 leading-tight">
-            {{ __('Profile') }}
-        </h2>
-    </x-slot>
+@php($layout = $user->isAdmin() ? 'admin-layout' : 'shop-layout')
 
-    <div class="py-12">
-        <div class="max-w-7xl mx-auto sm:px-6 lg:px-8 space-y-6">
-            <div class="p-4 sm:p-8 bg-white shadow sm:rounded-lg">
-                <div class="max-w-xl">
-                    @include('profile.partials.update-profile-information-form')
-                </div>
-            </div>
+<x-dynamic-component :component="$layout" title="Profil · Kantin Online">
+    <section class="mb-6">
+        <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight text-forest-900">Profil Saya</h1>
+        <p class="mt-1 text-sm text-slate-500">Kelola informasi akun dan kata sandi Anda.</p>
+    </section>
 
-            <div class="p-4 sm:p-8 bg-white shadow sm:rounded-lg">
-                <div class="max-w-xl">
-                    @include('profile.partials.update-password-form')
-                </div>
-            </div>
+    <div class="mx-auto max-w-3xl space-y-6">
+        <section class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm sm:p-8">
+            @include('profile.partials.update-profile-information-form')
+        </section>
 
-            <div class="p-4 sm:p-8 bg-white shadow sm:rounded-lg">
-                <div class="max-w-xl">
-                    @include('profile.partials.delete-user-form')
-                </div>
-            </div>
-        </div>
+        <section class="rounded-2xl border border-emerald-100 bg-white p-5 shadow-sm sm:p-8">
+            @include('profile.partials.update-password-form')
+        </section>
     </div>
-</x-app-layout>
+</x-dynamic-component>
