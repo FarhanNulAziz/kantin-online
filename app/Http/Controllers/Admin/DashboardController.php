@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\CanteenStatus;
 use App\Models\Menu;
+use App\Models\Order;
 use Illuminate\View\View;
 
 class DashboardController extends Controller
@@ -24,6 +25,7 @@ class DashboardController extends Controller
             'lowStockMenus' => (clone $lowStockQuery)->count(),
             'outOfStockMenus' => Menu::where('stok', 0)->count(),
             'lowStockList' => $lowStockQuery->orderBy('stok')->take(5)->get(),
+            'activeOrdersCount' => Order::query()->activeQueue()->count(),
         ]);
     }
 }

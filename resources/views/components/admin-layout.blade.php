@@ -51,24 +51,12 @@
                         class="{{ $navLink }} {{ request()->routeIs('admin.orders.*') ? $navOn : $navOff }}">Pesanan</a>
                 </nav>
                 <div class="flex items-center gap-2 sm:gap-3">
-                    <div class="hidden lg:flex items-center gap-2.5">
-                        <div
-                            class="w-9 h-9 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center text-sm font-extrabold shrink-0">
-                            {{ strtoupper(substr(auth()->user()->name, 0, 1)) }}
-                        </div>
-                        <div class="text-right">
-                            <p class="text-xs font-bold text-slate-700">{{ auth()->user()->name }}</p>
-                            <p class="text-[10px] text-slate-400">Administrator</p>
-                        </div>
-                    </div>
-
-                    <form method="POST" action="{{ route('logout') }}">
-                        @csrf
-                        <button
-                            class="text-xs sm:text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-700 px-4 py-2 rounded-full transition">
-                            Keluar
-                        </button>
-                    </form>
+                    <x-account-dropdown role-label="Administrator">
+                        <span class="hidden lg:flex flex-col text-right pr-1">
+                            <span class="text-xs font-bold text-slate-700">{{ auth()->user()->name }}</span>
+                            <span class="text-[10px] text-slate-400">Administrator</span>
+                        </span>
+                    </x-account-dropdown>
                 </div>
             </div>
 
