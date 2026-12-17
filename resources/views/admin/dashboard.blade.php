@@ -21,15 +21,7 @@
             </div>
 
             <div class="flex flex-wrap items-center gap-3">
-                <a href="{{ route('admin.menus.index') }}"
-                    class="inline-flex items-center gap-2 bg-white text-emerald-700 hover:bg-emerald-50 font-bold text-sm px-5 py-2.5 rounded-full transition shadow-sm">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path d="M4 6h16M4 12h16M4 18h16" stroke-linecap="round" stroke-linejoin="round"
-                            stroke-width="2" />
-                    </svg>
-                    Kelola Menu
-                </a>
-                <a href="{{ route('catalog') }}"
+                <a href="{{ route('catalog') }}" data-testid="banner-lihat-toko"
                     class="inline-flex items-center gap-2 bg-white/10 hover:bg-white/20 border border-white/25 text-white font-bold text-sm px-5 py-2.5 rounded-full transition">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path
@@ -42,7 +34,7 @@
         </div>
     </section>
 
-    <div class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+    <div class="grid grid-cols-2 lg:grid-cols-5 gap-4 mb-6">
         <div class="bg-white rounded-2xl border border-emerald-100 shadow-sm p-4 sm:p-5">
             <div class="flex items-start justify-between gap-2">
                 <div>
@@ -104,6 +96,25 @@
                 </div>
             </div>
         </div>
+
+        <a href="{{ route('admin.orders.index', ['status' => 'aktif']) }}"
+            class="bg-white rounded-2xl border border-emerald-100 shadow-sm p-4 sm:p-5 hover:border-emerald-300 hover:bg-emerald-50/40 transition">
+            <div class="flex items-start justify-between gap-2">
+                <div>
+                    <p class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Pesanan aktif</p>
+                    <p class="mt-2 text-2xl sm:text-3xl font-extrabold text-emerald-700">{{ $activeOrdersCount }}</p>
+                </div>
+                <div
+                    class="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2"
+                            stroke-linecap="round" stroke-linejoin="round" stroke-width="2" />
+                        <path d="M9 5a3 3 0 016 0M9 12h6M9 16h4" stroke-linecap="round" stroke-linejoin="round"
+                            stroke-width="2" />
+                    </svg>
+                </div>
+            </div>
+        </a>
     </div>
 
     <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_380px] gap-6 items-start">
@@ -156,66 +167,71 @@
                 </div>
             </div>
 
-            <form method="POST" action="{{ route('admin.canteen-status.update') }}"
-                class="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <form method="POST" action="{{ route('admin.canteen-status.update') }}" class="mt-6">
                 @csrf
                 @method('PATCH')
-                <button type="submit" name="status" value="tidak_penuh" @disabled(!$isFull)
-                    class="flex items-center justify-center gap-2 px-4 py-3 rounded-2xl text-sm font-bold border transition
-                        {{ !$isFull
-    ? 'bg-emerald-50 border-emerald-200 text-emerald-800 cursor-default'
-    : 'bg-white border-slate-200 text-slate-600 hover:border-emerald-300 hover:text-emerald-700 hover:bg-emerald-50' }}">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" stroke-linecap="round"
-                            stroke-linejoin="round" stroke-width="2" />
-                    </svg>
-                    {{ !$isFull ? 'Tidak Penuh' : 'Set Tidak Penuh' }}
-                </button>
-                <button type="submit" name="status" value="penuh" @disabled($isFull)
-                    class="flex items-center justify-center gap-2 px-4 py-3 rounded-2xl text-sm font-bold border transition
+                <button type="submit" name="status" value="{{ $isFull ? 'tidak_penuh' : 'penuh' }}" role="switch"
+                    aria-checked="{{ $isFull ? 'true' : 'false' }}"
+                    aria-label="Status kantin: {{ $isFull ? 'Penuh' : 'Tidak Penuh' }}. Klik untuk {{ $isFull ? 'set tidak penuh' : 'set penuh' }}"
+                    class="w-full flex items-center justify-between gap-3 px-4 py-3 rounded-2xl border text-left transition
                         {{ $isFull
-    ? 'bg-amber-50 border-amber-200 text-amber-900 cursor-default'
-    : 'bg-white border-slate-200 text-slate-600 hover:border-amber-300 hover:text-amber-700 hover:bg-amber-50' }}">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path
-                            d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"
-                            stroke-linecap="round" stroke-linejoin="round" stroke-width="2" />
-                    </svg>
-                    {{ $isFull ? 'Penuh' : 'Set Penuh' }}
+    ? 'bg-amber-50 border-amber-200 hover:bg-amber-100 text-amber-900'
+    : 'bg-emerald-50 border-emerald-200 hover:bg-emerald-100 text-emerald-800' }}">
+                    <span class="flex items-center gap-2 text-sm font-bold">
+                        <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            @if ($isFull)
+                                <path
+                                    d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"
+                                    stroke-linecap="round" stroke-linejoin="round" stroke-width="2" />
+                            @else
+                                <path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" stroke-linecap="round"
+                                    stroke-linejoin="round" stroke-width="2" />
+                            @endif
+                        </svg>
+                        {{ $isFull ? 'Penuh' : 'Tidak Penuh' }}
+                        <span class="text-[11px] font-semibold opacity-70">
+                            (klik untuk {{ $isFull ? 'set tidak penuh' : 'set penuh' }})
+                        </span>
+                    </span>
+                    <span class="relative inline-flex h-6 w-11 shrink-0 rounded-full transition
+                        {{ $isFull ? 'bg-amber-500' : 'bg-emerald-500' }}">
+                        <span
+                            class="absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform {{ $isFull ? 'translate-x-5' : '' }}"></span>
+                    </span>
+                    <span class="sr-only">{{ $isFull ? 'Set tidak penuh' : 'Set penuh' }}</span>
                 </button>
             </form>
         </section>
 
         <section class="bg-white rounded-3xl border border-emerald-100 shadow-sm overflow-hidden">
-            <div class="flex items-center justify-between gap-3 px-5 py-4 border-b border-slate-100">
-                <div>
-                    <h3 class="font-extrabold text-forest-900 text-sm">Stok Menipis</h3>
-                    <p class="text-[11px] text-slate-400 mt-0.5">Menu dengan stok 5 atau kurang.</p>
-                </div>
-                <a href="{{ route('admin.menus.index') }}"
-                    class="text-xs font-bold text-emerald-700 hover:text-emerald-800 whitespace-nowrap">Lihat semua</a>
+            <div class="px-5 py-4 border-b border-slate-100">
+                <h3 class="font-extrabold text-forest-900 text-sm">Stok Menipis</h3>
+                <p class="text-[11px] text-slate-400 mt-0.5">Menu dengan stok 5 atau kurang.</p>
             </div>
 
             <ul class="divide-y divide-slate-100">
                 @forelse ($lowStockList as $menu)
-                    <li class="flex items-center gap-3 px-5 py-3.5">
-                        @if ($menu->gambar_url)
-                            <img src="{{ $menu->gambar_url }}" alt="{{ $menu->nama }}"
-                                class="w-10 h-10 rounded-xl object-cover border border-slate-100 shrink-0">
-                        @else
-                            <div
-                                class="w-10 h-10 rounded-xl bg-slate-100 text-slate-300 flex items-center justify-center text-sm font-extrabold shrink-0">
-                                {{ strtoupper(substr($menu->nama, 0, 1)) }}
+                    <li>
+                        <a href="{{ route('admin.menus.edit', $menu) }}"
+                            class="flex items-center gap-3 px-5 py-3.5 hover:bg-emerald-50/50 transition">
+                            @if ($menu->gambar_url)
+                                <img src="{{ $menu->gambar_url }}" alt="{{ $menu->nama }}"
+                                    class="w-10 h-10 rounded-xl object-cover border border-slate-100 shrink-0">
+                            @else
+                                <div
+                                    class="w-10 h-10 rounded-xl bg-slate-100 text-slate-300 flex items-center justify-center text-sm font-extrabold shrink-0">
+                                    {{ strtoupper(substr($menu->nama, 0, 1)) }}
+                                </div>
+                            @endif
+                            <div class="min-w-0 flex-1">
+                                <p class="text-sm font-bold text-slate-800 truncate">{{ $menu->nama }}</p>
+                                <p class="text-[11px] text-slate-400 capitalize">{{ $menu->kategori }}</p>
                             </div>
-                        @endif
-                        <div class="min-w-0 flex-1">
-                            <p class="text-sm font-bold text-slate-800 truncate">{{ $menu->nama }}</p>
-                            <p class="text-[11px] text-slate-400 capitalize">{{ $menu->kategori }}</p>
-                        </div>
-                        <span
-                            class="text-[11px] font-extrabold text-amber-700 bg-amber-50 border border-amber-100 px-2.5 py-1 rounded-full whitespace-nowrap">
-                            Sisa {{ $menu->stok }}
-                        </span>
+                            <span
+                                class="text-[11px] font-extrabold text-amber-700 bg-amber-50 border border-amber-100 px-2.5 py-1 rounded-full whitespace-nowrap">
+                                Sisa {{ $menu->stok }}
+                            </span>
+                        </a>
                     </li>
                 @empty
                     <li class="px-5 py-10 text-center">

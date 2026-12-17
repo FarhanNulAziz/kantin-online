@@ -69,17 +69,13 @@
                 <div class="h-6 w-px bg-slate-200 hidden sm:block"></div>
 
                 @auth
+                    <a href="{{ route('orders.index') }}"
+                        class="text-xs sm:text-sm font-semibold {{ request()->routeIs('orders.*') ? 'text-emerald-700' : 'text-slate-600 hover:text-emerald-600' }} px-2 py-2">Pesanan Saya</a>
                     @if (auth()->user()->isAdmin())
                         <a href="{{ route('admin.dashboard') }}"
                             class="text-xs sm:text-sm font-semibold text-slate-600 hover:text-emerald-600 px-2 py-2">Admin</a>
                     @endif
-                    <form method="POST" action="{{ route('logout') }}">
-                        @csrf
-                        <button
-                            class="text-xs sm:text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-700 px-4 py-2 rounded-full transition">
-                            Keluar
-                        </button>
-                    </form>
+                    <x-account-dropdown />
                 @else
                     <a href="{{ route('login') }}"
                         class="text-xs sm:text-sm font-semibold text-slate-600 hover:text-emerald-600 px-3 py-2">Masuk</a>

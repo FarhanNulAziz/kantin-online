@@ -33,6 +33,10 @@ class MidtransService
 
     private const SANDBOX_API_BASE = 'https://api.sandbox.midtrans.com';
 
+    // Endpoint status Snap memakai host aplikasi, bukan api.sandbox. Hanya
+    // sandbox yang didefinisikan karena aplikasi belum memakai mode produksi.
+    private const SNAP_API_BASE = 'https://app.sandbox.midtrans.com';
+
     public function __construct()
     {
         Config::$serverKey = (string) config('services.midtrans.server_key');
@@ -217,6 +221,74 @@ class MidtransService
         return [
             'status' => self::STATUS_ERROR,
             'message' => 'Gagal menghubungi Midtrans. Silakan coba lagi.',
+            'payload' => [],
+        ];
+    }
+
+    /**
+     * Ambil status transaksi Snap berdasarkan snap_token.
+     *
+     * Endpoint ini mengembalikan status lengkap (termasuk transaction_id dan
+     * payment_type) untuk transaksi yang dibuat lewat Snap. Dipakai sebagai
+     * cadangan karena transaksi DANA tidak bisa di-lookup lewat Get Status API
+     * memakai order_id.
+     *
+     * Hanya status_code "200" dengan seluruh field wajib yang dianggap valid.
+     * Kode lain (mis. 407 token kedaluwarsa) belum terverifikasi sehingga
+     * diperlakukan sebagai error agar pemanggil mencoba lagi tanpa membatalkan
+     * pesanan. Server Key tidak pernah dicatat ke log.
+     *
+     * @return array{status: string, message: string, payload: array<string, mixed>}
+     */
+    public function getSnapTransactionStatus(string $snapToken): array
+    {
+        try {
+            $response = Http::acceptJson()
+                ->timeout(10)
+                ->get(self::SNAP_API_BASE.'/snap/v1/transactions/'.rawurlencode($snapToken).'/status');
+        } catch (Throwable $e) {
+            Log::error('Gagal menghubungi Midtrans Snap Status API.', [
+                'error' => $e->getMessage(),
+            ]);
+
+            return [
+                'status' => self::STATUS_ERROR,
+                'message' => 'Gagal menghubungi Midtrans. Silakan coba lagi.',
+                'payload' => [],
+            ];
+        }
+
+        $body = $response->json();
+        $body = is_array($body) ? $body : [];
+        $statusCode = isset($body['status_code']) ? (string) $body['status_code'] : '';
+
+        $requiredFields = ['transaction_id', 'gross_amount', 'order_id', 'payment_type', 'transaction_status'];
+        $hasRequiredFields = true;
+
+        foreach ($requiredFields as $field) {
+            if (! isset($body[$field]) || ! is_string($body[$field]) || $body[$field] === '') {
+                $hasRequiredFields = false;
+                break;
+            }
+        }
+
+        if ($statusCode === '200' && $hasRequiredFields) {
+            return [
+                'status' => self::STATUS_OK,
+                'message' => 'Status transaksi berhasil diambil.',
+                'payload' => $body,
+            ];
+        }
+
+        Log::warning('Midtrans Snap Status API mengembalikan respons yang belum terverifikasi.', [
+            'http_status' => $response->status(),
+            'status_code' => $statusCode !== '' ? $statusCode : null,
+            'status_message' => isset($body['status_message']) ? (string) $body['status_message'] : null,
+        ]);
+
+        return [
+            'status' => self::STATUS_ERROR,
+            'message' => 'Status transaksi belum dapat dipastikan. Silakan coba lagi.',
             'payload' => [],
         ];
     }

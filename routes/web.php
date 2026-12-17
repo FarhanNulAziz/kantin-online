@@ -3,6 +3,7 @@
 use App\Http\Controllers\Admin\CanteenStatusController;
 use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\MenuController;
+use App\Http\Controllers\Admin\OrderController as AdminOrderController;
 use App\Http\Controllers\CartController;
 use App\Http\Controllers\CatalogController;
 use App\Http\Controllers\CheckoutController;
@@ -17,7 +18,7 @@ Route::get('/', [CatalogController::class, 'index'])->name('catalog');
 // Notifikasi server-to-server Midtrans: tanpa login dan tanpa CSRF,
 // dilindungi verifikasi signature di controller serta throttle.
 Route::post('/midtrans/notification', MidtransNotificationController::class)
-    ->middleware('throttle:60,1')
+    ->middleware('throttle:300,1')
     ->name('midtrans.notification');
 
 Route::prefix('cart')->name('cart.')->group(function () {
@@ -41,13 +42,19 @@ Route::middleware('auth')->group(function () {
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
     Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');
 
+    Route::get('/orders', [OrderController::class, 'index'])->name('orders.index');
+
     Route::get('/checkout', [CheckoutController::class, 'show'])->name('checkout.show');
-    Route::post('/checkout', [CheckoutController::class, 'store'])->name('checkout.store');
+    Route::post('/checkout', [CheckoutController::class, 'store'])
+        ->middleware('throttle:checkout')
+        ->name('checkout.store');
     Route::post('/orders/{order}/pay', [PaymentController::class, 'pay'])->name('orders.pay');
     Route::post('/orders/{order}/change-method', [PaymentController::class, 'changeMethod'])
         ->middleware('throttle:10,1')
         ->name('orders.change-method');
-    Route::get('/orders/{order}/status', [OrderController::class, 'status'])->name('orders.status');
+    Route::get('/orders/{order}/status', [OrderController::class, 'status'])
+        ->middleware('throttle:order-status')
+        ->name('orders.status');
     Route::get('/orders/{order}', [OrderController::class, 'show'])->name('orders.show');
 });
 
@@ -59,4 +66,14 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
 
     Route::resource('menus', MenuController::class)->except('show');
     Route::patch('menus/{menu}/toggle', [MenuController::class, 'toggle'])->name('menus.toggle');
+
+    Route::get('orders/poll', [AdminOrderController::class, 'poll'])->name('orders.poll');
+    Route::get('orders', [AdminOrderController::class, 'index'])->name('orders.index');
+    Route::get('orders/{order}', [AdminOrderController::class, 'show'])->name('orders.show');
+    Route::patch('orders/{order}/status', [AdminOrderController::class, 'updateStatus'])
+        ->name('orders.status.update');
+    Route::patch('orders/{order}/cancel', [AdminOrderController::class, 'cancel'])
+        ->name('orders.cancel');
+    Route::patch('orders/{order}/confirm-cod', [AdminOrderController::class, 'confirmCod'])
+        ->name('orders.confirm-cod');
 });
